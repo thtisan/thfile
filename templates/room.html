@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Room {{ room }} - AnonShare</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <main class="wide-card">
+    <header class="topbar">
+      <div>
+        <h1>Room: <span>{{ room }}</span></h1>
+        <p>Open this same URL on another device.</p>
+      </div>
+      <a class="small-btn" href="/">New room</a>
+    </header>
+
+    <section class="share-box" id="dropZone">
+      <input type="file" id="files" multiple hidden />
+      <button onclick="document.getElementById('files').click()">Choose files</button>
+      <p>or drag and drop files here</p>
+      <small>Large file mode: up to {{ max_file_gb }}GB. Uploads in {{ max_chunk_mb }}MB chunks.</small>
+      <div id="progress"></div>
+    </section>
+
+    <section>
+      <h2>Shared files</h2>
+      <div id="fileList" class="file-list">Loading...</div>
+    </section>
+  </main>
+<script>
+const room = {{ room|tojson }};
+const CHUNK_SIZE = 8 * 1024 * 1024; // 8MB chunks. Safe for weak networks.
+const fileInput = document.getElementById('files');
+const dropZone = document.getElementById('dropZone');
+const progress = document.getElementById('progress');
+const fileList = document.getElementById('fileList');
+
+function humanSize(bytes){
+  const units=['B','KB','MB','GB','TB']; let i=0, n=bytes;
+  while(n>=1024 && i<units.length-1){n/=1024;i++;}
+  return `${n.toFixed(n<10&&i>0?1:0)} ${units[i]}`;
+}
+function timeAgo(ts){
+  const s=Math.floor(Date.now()/1000)-ts;
+  if(s<60) return 'just now';
+  if(s<3600) return Math.floor(s/60)+' min ago';
+  if(s<86400) return Math.floor(s/3600)+' hr ago';
+  return new Date(ts*1000).toLocaleString();
+}
+function escapeHtml(text){
+  const div=document.createElement('div'); div.innerText=text; return div.innerHTML;
+}
+async function refresh(){
+  const res = await fetch('/api/files/' + room);
+  const files = await res.json();
+  if(!files.length){ fileList.innerHTML='<p class="empty">No files yet.</p>'; return; }
+  fileList.innerHTML = files.map(f => `
+    <article class="file-card">
+      <div>
+        <strong>${escapeHtml(f.name)}</strong>
+        <p>${humanSize(f.size)} • ${timeAgo(f.created_at)}</p>
+      </div>
+      <div class="actions">
+        <a href="${f.download_url}">Download</a>
+        <button onclick="deleteFile('${f.id}')">Delete</button>
+      </div>
+    </article>`).join('');
+}
+async function uploadOne(file){
+  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+  progress.textContent = `Starting ${file.name} (${humanSize(file.size)})...`;
+
+  const initRes = await fetch('/api/upload/init/' + room, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({name:file.name, size:file.size, chunks:totalChunks})
+  });
+  if(!initRes.ok) throw new Error(await initRes.text());
+  const {upload_id} = await initRes.json();
+
+  for(let i=0; i<totalChunks; i++){
+    const start = i * CHUNK_SIZE;
+    const end = Math.min(file.size, start + CHUNK_SIZE);
+    const form = new FormData();
+    form.append('index', i);
+    form.append('chunk', file.slice(start, end), file.name + '.part');
+
+    const chunkRes = await fetch('/api/upload/chunk/' + upload_id, {method:'POST', body:form});
+    if(!chunkRes.ok) throw new Error(await chunkRes.text());
+    const percent = Math.round(((i + 1) / totalChunks) * 100);
+    progress.textContent = `Uploading ${file.name}: ${percent}% (${i+1}/${totalChunks})`;
+  }
+
+  const doneRes = await fetch('/api/upload/complete/' + upload_id, {method:'POST'});
+  if(!doneRes.ok) throw new Error(await doneRes.text());
+  progress.textContent = `Uploaded ${file.name}`;
+}
+async function upload(files){
+  files = [...files];
+  if(!files.length) return;
+  try{
+    for(const file of files){
+      await uploadOne(file);
+      await refresh();
+    }
+    progress.textContent = 'All uploads finished.';
+  }catch(err){
+    console.error(err);
+    progress.textContent = 'Upload failed. Check PowerShell error/details.';
+  }
+  fileInput.value = '';
+  setTimeout(()=>progress.textContent='', 4000);
+}
+async function deleteFile(id){
+  await fetch('/api/delete/' + room + '/' + id, {method:'DELETE'});
+  refresh();
+}
+fileInput.addEventListener('change', e => upload(e.target.files));
+['dragenter','dragover'].forEach(ev => dropZone.addEventListener(ev, e => {e.preventDefault(); dropZone.classList.add('drag');}));
+['dragleave','drop'].forEach(ev => dropZone.addEventListener(ev, e => {e.preventDefault(); dropZone.classList.remove('drag');}));
+dropZone.addEventListener('drop', e => upload(e.dataTransfer.files));
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AnonShare</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <main class="card">
+    <div class="logo">A</div>
+    <h1>AnonShare</h1>
+    <p>Open the same room on your phone and PC to share files anonymously.</p>
+    <form id="roomForm">
+      <input id="room" placeholder="Room code, e.g. myphone" autocomplete="off" required />
+      <button>Enter Room</button>
+    </form>
+    <p class="hint">No account. No WhatsApp. Same domain + same room code.</p>
+  </main>
+<script>
+document.getElementById('roomForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const room = document.getElementById('room').value.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0,40);
+  if(room) location.href = '/room/' + encodeURIComponent(room);
+});
+</script>
+</body>
+</html>
